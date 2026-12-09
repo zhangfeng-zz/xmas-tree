@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <!-- iOS：添加到主屏幕后无浏览器栏启动 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="圣诞树">
+    <link rel="apple-touch-icon" href="./icons/icon-180.png">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <title>Grand Luxury Tree · 手势控制 3D 圣诞树</title>
+    <meta name="description" content="用手势和照片点亮的 3D 粒子圣诞树，基于 Three.js 与 MediaPipe。">
+    <meta name="theme-color" content="#050d1a">
+
+    <!-- 分享到社交平台时的预览卡片 -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Grand Luxury Tree · 手势控制 3D 圣诞树">
+    <meta property="og:description" content="挥挥手就能让这棵粒子圣诞树炸裂成星云，还能把你的照片挂上去。Three.js + MediaPipe，纯前端。">
+    <meta property="og:url" content="https://timo8848.github.io/gesture-Christmas_tree-3d_with_photo/">
+    <meta property="og:image" content="https://timo8848.github.io/gesture-Christmas_tree-3d_with_photo/assets/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap">
+    <link rel="stylesheet" href="css/style.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://registry.npmmirror.com/three/0.160.0/files/build/three.module.js",
+            "three/addons/": "https://registry.npmmirror.com/three/0.160.0/files/examples/jsm/",
+            "@mediapipe/tasks-vision": "https://registry.npmmirror.com/@mediapipe/tasks-vision/0.10.3/files/vision_bundle.mjs"
+        }
+    }
+    </script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <div class="loader-text">Loading Memories</div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <h1>Merry Christmas</h1>
+
+        <div class="controls-wrapper">
+            <div class="btn-group">
+                <label class="upload-btn">
+                    <span data-i18n="ui.selectFolder">选择文件夹</span>
+                    <input type="file" id="folder-input" webkitdirectory directory multiple>
+                </label>
+
+                <label class="upload-btn">
+                    <span data-i18n="ui.selectFiles">选择图片</span>
+                    <input type="file" id="file-input" multiple accept="image/*">
+                </label>
+            </div>
+            <div class="btn-group">
+                <button class="upload-btn" id="save-btn" type="button" data-i18n="ui.saveImage">保存图片</button>
+                <button class="upload-btn" id="help-btn" type="button" data-i18n="ui.controls">操作说明</button>
+                <button class="upload-btn lang-btn" id="lang-btn" type="button" title="中文 / English">EN</button>
+            </div>
+            <p class="hint-text" data-i18n-html="ui.hint"></p>
+        </div>
+    </div>
+
+    <!-- 首次进入的引导：不讲清楚要做什么手势，用户开了摄像头也只会发愣 -->
+    <div id="onboarding" hidden>
+        <div class="onboarding-card">
+            <h2 data-i18n="ob.title">用手势控制这棵树</h2>
+            <ul class="gesture-list">
+                <li>
+                    <span class="gesture-emoji">✊</span>
+                    <strong data-i18n="ob.fist">握拳</strong>
+                    <span data-i18n="ob.fistDesc">粒子聚合成圣诞树</span>
+                </li>
+                <li>
+                    <span class="gesture-emoji">🖐️</span>
+                    <strong data-i18n="ob.open">张开手掌</strong>
+                    <span data-i18n="ob.openDesc">炸裂成星云，左右移动手掌转动视角</span>
+                </li>
+                <li>
+                    <span class="gesture-emoji">🤏</span>
+                    <strong data-i18n="ob.pinch">捏合手指</strong>
+                    <span data-i18n="ob.pinchDesc">随机抓一张照片放大到眼前</span>
+                </li>
+            </ul>
+            <p class="onboarding-note" data-i18n-html="ob.note"></p>
+            <button class="upload-btn onboarding-start" id="onboarding-close" type="button" data-i18n="ob.start">开始</button>
+        </div>
+    </div>
+
+    <!-- 一键隐藏界面：隐藏后只留这颗小按钮，再点恢复 -->
+    <button class="ui-toggle" id="ui-toggle" type="button" aria-pressed="false">隐藏界面</button>
+
+    <!-- 无摄像头时的模拟手势条 -->
+    <div id="sim-bar">
+        <span class="sim-title" data-i18n="sim.title">手势模拟</span>
+        <button class="sim-btn" data-sim="TREE" type="button" data-i18n="sim.tree">✊ 聚成树</button>
+        <button class="sim-btn" data-sim="SCATTER" type="button" data-i18n="sim.scatter">🖐 炸成星云</button>
+        <button class="sim-btn" data-sim="FOCUS" type="button" data-i18n="sim.focus">🤏 抓张照片</button>
+        <label class="sim-slider"><span data-i18n="sim.hand">手的位置</span>
+            <input type="range" id="sim-hand" min="-1" max="1" step="0.05" value="0">
+        </label>
+        <button class="sim-btn" data-sim="CENTER" type="button" data-i18n="sim.center">复位</button>
+    </div>
+
+    <div id="webcam-wrapper">
+        <video id="webcam" autoplay playsinline muted></video>
+        <div id="debug-info">—</div>
+        <div id="status-info">Initializing…</div>
+    </div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
