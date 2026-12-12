@@ -1,7 +1,7 @@
 /**
  * 界面：加载遮罩、上传按钮、首次引导、保存图片、快捷键、状态条。
  */
-import { STATE } from './config.js';
+import { STATE, CONFIG } from './config.js';
 import { handleImageUpload } from './photos.js';
 import { saveImage } from './capture.js';
 import { isDemoMode } from './demo.js';
@@ -12,9 +12,17 @@ const SEEN_KEY = 'grand-luxury-tree:onboarded';
 let uiHidden = false;
 let cleanMode = false;
 
+/**
+ * 是否处于全屏。
+ *
+ * 后半段的内高兜底是给桌面「窗口模式 / kiosk」用的（那种窗口不经过 Fullscreen API，
+ * 尺寸就等于屏幕）。手机上这段必须跳过：iOS Safari 地址栏一收起，内高就接近屏幕高，
+ * 会被误判成全屏，然后 autoHideInFullscreen() 在启动时把整套界面藏起来。
+ */
 function isFullscreenNow() {
-    return !!document.fullscreenElement ||
-        (window.innerHeight >= screen.height - 1 && window.innerWidth >= screen.width - 1);
+    if (document.fullscreenElement) return true;
+    if (CONFIG.isTouch) return false;
+    return window.innerHeight >= screen.height - 1 && window.innerWidth >= screen.width - 1;
 }
 
 /** 全屏时自动收起界面；退出全屏不强制恢复，交给用户或 H 键。 */
@@ -51,10 +59,14 @@ function syncFsLabel() {
 
 function toggleFullscreen() {
     if (document.fullscreenElement) {
-        document.exitFullscreen();
-    } else {
-        document.documentElement.requestFullscreen().catch(() => {});
+        document.exitFullscreen?.();
+        return;
     }
+    // iPhone Safari 没有元素全屏，requestFullscreen 是 undefined。
+    // 原写法直接 .catch() 会在 undefined 上抛 TypeError，点了没反应也没提示。
+    const el = document.documentElement;
+    if (typeof el.requestFullscreen !== 'function') return;
+    el.requestFullscreen().catch(() => {});
 }
 
 function tryExit() {
@@ -94,7 +106,13 @@ export function initUI() {
     document.getElementById('help-btn').addEventListener('click', () => toggleOnboarding(true));
     document.getElementById('onboarding-close').addEventListener('click', () => toggleOnboarding(false));
     document.getElementById('exit-btn')?.addEventListener('click', tryExit);
-    document.getElementById('fs-btn')?.addEventListener('click', toggleFullscreen);
+
+    // 没有全屏 API 的浏览器（iPhone Safari）直接把这个按钮拿掉，别留个点了没反应的死按钮
+    const fsBtn = document.getElementById('fs-btn');
+    if (fsBtn && typeof document.documentElement.requestFullscreen !== 'function') {
+        fsBtn.hidden = true;
+    }
+    fsBtn?.addEventListener('click', toggleFullscreen);
     document.addEventListener('fullscreenchange', () => {
         syncFsLabel();
         autoHideInFullscreen();

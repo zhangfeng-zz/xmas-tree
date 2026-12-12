@@ -13,11 +13,26 @@ import { t } from './i18n.js';
 import { dlog } from './diag.js';
 
 const WASM_PATH = 'https://registry.npmmirror.com/@mediapipe/tasks-vision/0.10.3/files/wasm';
-// 模型优先用包内自带的 vendor/hand_landmarker.task，Google 存储在国内经常连不上
-const modelParam = new URLSearchParams(location.search).get('model');
-const LOCAL_MODEL = modelParam || new URL('../vendor/hand_landmarker.task', import.meta.url).href;
-const REMOTE_MODEL =
+
+/**
+ * 模型地址优先级，从上到下依次尝试：
+ *
+ *   1. ?model=<URL>        现场调试 / 临时换源，不动代码
+ *   2. OSS_MODEL           国内 CDN。拿到阿里云地址后只改这一个常量
+ *   3. vendor 本地文件      包内自带，GitHub Pages 在国内实测约 30KB/s，7.8MB 要等几分钟
+ *   4. GOOGLE_MODEL        官方存储，国内多半连不上，只作最后兜底
+ *
+ * 前三个都走自己实现的流式下载：能拿到 Content-Length，就能报百分比，
+ * 而且把字节直接交给 modelAssetBuffer，不会像 modelAssetPath 那样让
+ * MediaPipe 再下一遍。第四个交给它自己的加载器。
+ */
+const OSS_MODEL = '';
+const modelParam = (new URLSearchParams(location.search).get('model') || '').trim();
+const VENDOR_MODEL = new URL('../vendor/hand_landmarker.task', import.meta.url).href;
+const GOOGLE_MODEL =
     'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const MODEL_SOURCES = [modelParam, OSS_MODEL, VENDOR_MODEL].filter(Boolean);
 
 const MODE_LABEL = {
     TREE: 'mode.TREE',
@@ -35,12 +50,83 @@ const MODE_SHORT = {
 // 连续出错多少帧才提示用户（偶发单帧失败不值得打扰）
 const ERROR_LIMIT = 30;
 
-function createLandmarker(vision, modelPath) {
+function createLandmarker(vision, baseOptions) {
     return HandLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: modelPath, delegate: 'GPU' },
+        // 注意不能同时给 modelAssetPath 和 modelAssetBuffer，否则 MediaPipe 直接报错
+        baseOptions: { delegate: 'GPU', ...baseOptions },
         runningMode: 'VIDEO',
         numHands: 1,
     });
+}
+
+/**
+ * 流式下载模型并回报进度。
+ *
+ * fetch + ReadableStream 而不是 createFromOptions 的 modelAssetPath：
+ * 后者内部自己下，前端拿不到任何进度，7.8MB 在慢网下就是几分钟的干等。
+ * 拿到的 Uint8Array 直接塞进 modelAssetBuffer，不会重复下载。
+ *
+ * 没有 content-length（部分 CDN 会去掉）时退化成「已下载 X MB」，
+ * 没有 ReadableStream（老 Safari）时退化成一次性 arrayBuffer。
+ */
+async function downloadModel(url) {
+    dlog('model fetch ' + url);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+
+    const total = Number(res.headers.get('content-length')) || 0;
+    const reader = res.body?.getReader?.();
+
+    if (!reader) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        paintModelProgress(bytes.byteLength, total || bytes.byteLength);
+        return bytes;
+    }
+
+    const chunks = [];
+    let received = 0;
+    let lastPaint = 0;
+    let lastLogBucket = -1;
+
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.byteLength;
+
+        const now = performance.now();
+        if (now - lastPaint > 120) {
+            lastPaint = now;
+            paintModelProgress(received, total);
+
+            // 日志按 10% 打，否则 300 行的缓冲区会被刷掉
+            const bucket = total ? Math.floor((received / total) * 10) : 0;
+            if (bucket !== lastLogBucket) {
+                lastLogBucket = bucket;
+                dlog('model ' + (received / 1048576).toFixed(2) + ' / ' +
+                    (total ? (total / 1048576).toFixed(2) : '?') + ' MB');
+            }
+        }
+    }
+
+    paintModelProgress(received, total || received);
+
+    const out = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return out;
+}
+
+function paintModelProgress(received, total) {
+    if (total > 0) {
+        const pct = Math.min(99, Math.round((received / total) * 100));
+        setStatus(t('st.modelDl', { pct }));
+    } else {
+        setStatus(t('st.modelDlBytes', { mb: (received / 1048576).toFixed(1) }));
+    }
 }
 
 let handLandmarker = null;
@@ -107,12 +193,41 @@ export async function initGestures() {
         console.warn('[tree] MediaPipe WASM 加载失败', err);
     }
     if (vision) {
-        try {
-            dlog('model loading ' + LOCAL_MODEL);
-            handLandmarker = await createLandmarker(vision, LOCAL_MODEL);
-            dlog('model loaded (local)');
-        } catch {
-            try { handLandmarker = await createLandmarker(vision, REMOTE_MODEL); } catch { handLandmarker = null; }
+        // 逐个源试：任何一个失败都继续往下走，不让单点故障掐死整条手势链路
+        for (const url of MODEL_SOURCES) {
+            try {
+                setStatus(t('st.modelDl', { pct: 0 }));
+                const buffer = await downloadModel(url);
+                setStatus(t('st.modelParse'));
+
+                try {
+                    handLandmarker = await createLandmarker(vision, { modelAssetBuffer: buffer });
+                } catch (gpuErr) {
+                    // GPU delegate 在部分老机型上直接起不来。模型已经下完了，
+                    // 换成 CPU 还能识别，只是慢一点 —— 总好过让用户白等一次下载。
+                    dlog('gpu delegate failed, retry cpu :: ' + (gpuErr?.message || gpuErr?.name || ''));
+                    handLandmarker = await createLandmarker(vision, {
+                        modelAssetBuffer: buffer,
+                        delegate: 'CPU',
+                    });
+                }
+
+                dlog('model loaded ' + url);
+                break;
+            } catch (err) {
+                dlog('model source failed ' + url + ' :: ' + (err?.message || err?.name || ''));
+            }
+        }
+
+        // 兜底：交给 MediaPipe 自己的加载器，拿不到进度但至少还有一次机会
+        if (!handLandmarker) {
+            try {
+                dlog('model loading (google fallback)');
+                handLandmarker = await createLandmarker(vision, { modelAssetPath: GOOGLE_MODEL });
+                dlog('model loaded (google)');
+            } catch {
+                handLandmarker = null;
+            }
         }
     }
     if (!handLandmarker) {

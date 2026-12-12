@@ -43,6 +43,7 @@ function boot() {
     hideLoader();
 
     loadInitialPhotos();
+    registerServiceWorker();
 
     if (isDemoMode()) return;
 
@@ -55,6 +56,21 @@ function boot() {
             return;
         }
         console.info('[tree]', t('st.unavailable'));
+    });
+}
+
+/**
+ * 注册 Service Worker：把模型和静态资源缓存下来，第二次打开不再走网络。
+ * 只在 https 下注册 —— file:// 和局域网 http 都不允许，APK 那边由原生壳处理。
+ */
+function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    // 用 isSecureContext 而不是判断 https：localhost 调试和 APK 里的
+    // https://appassets.androidplatform.net 都是安全上下文，但前者不是 https
+    if (!window.isSecureContext) return;
+
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.info('[tree] Service Worker 未注册', err?.message || err);
     });
 }
 

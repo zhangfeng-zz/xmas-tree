@@ -8,6 +8,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="圣诞树">
+    <link rel="icon" type="image/png" href="./icons/icon-192.png">
     <link rel="apple-touch-icon" href="./icons/icon-180.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>Grand Luxury Tree · 手势控制 3D 圣诞树</title>
@@ -24,9 +25,12 @@
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap">
+    <!--
+        字体自托管在 assets/fonts：Google Fonts 在国内经常连不上，而同步样式表会一直阻塞
+        首屏渲染到连接超时（十几秒黑屏）。woff2 只有 26KB，放本地比走 CDN 快得多。
+        npmmirror 预连接给 importmap 里的 three 省一次 DNS + TLS。
+    -->
+    <link rel="preconnect" href="https://registry.npmmirror.com" crossorigin>
     <link rel="stylesheet" href="css/style.css">
 
     <script type="importmap">

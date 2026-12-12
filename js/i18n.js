@@ -52,6 +52,9 @@ const DICT = {
         'mode.short.SCATTER': '张开',
         'mode.short.FOCUS': '捏合',
         'st.loading': '正在加载手势模型…',
+        'st.modelDl': '正在下载手势模型 {pct}%',
+        'st.modelDlBytes': '正在下载手势模型 {mb} MB',
+        'st.modelParse': '正在初始化手势识别…',
         'st.unavailable': '手势不可用，可以用鼠标拖拽旋转、滚轮缩放',
     },
     en: {
@@ -100,6 +103,9 @@ const DICT = {
         'mode.short.SCATTER': 'Open',
         'mode.short.FOCUS': 'Pinch',
         'st.loading': 'Loading gesture model…',
+        'st.modelDl': 'Gesture model {pct}%',
+        'st.modelDlBytes': 'Gesture model {mb} MB',
+        'st.modelParse': 'Starting gesture tracking…',
         'st.unavailable': 'Gestures unavailable — drag to rotate, scroll to zoom',
     },
 };
